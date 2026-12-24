@@ -1,4 +1,4 @@
-//===----------------------------------------------------------------------===//
+// ===----------------------------------------------------------------------===//
 //
 // This source file is part of the Swift Metrics API open source project
 //
@@ -10,85 +10,108 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-//===----------------------------------------------------------------------===//
+// ===----------------------------------------------------------------------===//
 
-import CoreMetrics
+// Changed by rule-forks from the original. The changes are in the history of this repository.
+
+public import CoreMetrics
 
 #if canImport(FoundationEssentials)
-import FoundationEssentials
+    internal import FoundationEssentials
 #else
-import Foundation
+    internal import Foundation
 #endif
 
-/// A `MetricsFactory` that writes one line per metric mutation to a `TextOutputStream`.
-///
-/// This factory is stateless — it does not retain any reported values. Use it in examples, demos, or
-/// local debugging to observe what metrics a piece of code reports without standing up a real backend.
-/// For test assertions on recorded values, use ``TestMetrics`` instead.
-///
-/// ```swift
-/// let metrics = StreamMetricsFactory.standardOutput()
-///
-/// Counter(label: "requests", dimensions: [("method", "GET")], factory: metrics).increment(by: 5)
-/// // increment counter metric.name=requests metric.dimensions=[method=GET] metric.amount=5
-/// ```
-///
-/// Combine with `MultiplexMetricsHandler` to layer this factory on top of a remote backend during
-/// debugging without losing the production reporting path.
-///
-/// > Note: Every recorded value is written as-is, including values that a real backend would silently
-/// > drop (for example, `meter.increment(by: .nan)`).
 public struct StreamMetricsFactory: MetricsFactory, Sendable {
     private let sink: Sink
 
-    /// Create a factory that writes each metric mutation as a line to the supplied stream.
-    ///
-    /// Writes are serialized internally, so the supplied stream does not need to be thread-safe on
-    /// its own.
-    ///
-    /// - Parameter stream: The stream that receives one line per metric mutation. The trailing
-    ///   newline is included in the written string.
     public init(stream: any TextOutputStream & Sendable) {
         self.sink = Sink(stream: stream)
     }
+}
 
-    /// Create a factory that writes each metric mutation as a line to standard output.
+private final class Sink: @unchecked Sendable {
+    private let lock = Lock()
+    private var stream: any (TextOutputStream & Sendable)
+
+    init(stream: any (TextOutputStream & Sendable)) {
+        self.stream = stream
+    }
+}
+
+private struct LineWriter: Sendable {
+    let sink: Sink
+    let label: String
+    let dimensions: [(String, String)]
+    let aggregate: Bool?
+}
+
+private final class StreamCounterHandler: CounterHandler, Sendable {
+    let writer: LineWriter
+    init(writer: LineWriter) { self.writer = writer }
+}
+
+private final class StreamFloatingPointCounterHandler: FloatingPointCounterHandler, Sendable {
+    let writer: LineWriter
+    init(writer: LineWriter) { self.writer = writer }
+}
+
+private final class StreamMeterHandler: MeterHandler, Sendable {
+    let writer: LineWriter
+    init(writer: LineWriter) { self.writer = writer }
+}
+
+private final class StreamRecorderHandler: RecorderHandler, Sendable {
+    let writer: LineWriter
+    init(writer: LineWriter) { self.writer = writer }
+}
+
+private final class StreamTimerHandler: TimerHandler, Sendable {
+    let writer: LineWriter
+    init(writer: LineWriter) { self.writer = writer }
+}
+
+private struct StandardOutputStream: TextOutputStream, Sendable {
+}
+
+extension StreamMetricsFactory {
+
     public static func standardOutput() -> StreamMetricsFactory {
         StreamMetricsFactory(stream: StandardOutputStream())
     }
 
-    public func makeCounter(label: String, dimensions: [(String, String)]) -> CounterHandler {
+    public func makeCounter(label: String, dimensions: [(String, String)]) -> any CounterHandler {
         StreamCounterHandler(writer: self.makeWriter(label: label, dimensions: dimensions))
     }
 
     public func makeFloatingPointCounter(
         label: String,
         dimensions: [(String, String)]
-    ) -> FloatingPointCounterHandler {
+    ) -> any FloatingPointCounterHandler {
         StreamFloatingPointCounterHandler(
             writer: self.makeWriter(label: label, dimensions: dimensions)
         )
     }
 
-    public func makeMeter(label: String, dimensions: [(String, String)]) -> MeterHandler {
+    public func makeMeter(label: String, dimensions: [(String, String)]) -> any MeterHandler {
         StreamMeterHandler(writer: self.makeWriter(label: label, dimensions: dimensions))
     }
 
-    public func makeRecorder(label: String, dimensions: [(String, String)], aggregate: Bool) -> RecorderHandler {
+    public func makeRecorder(label: String, dimensions: [(String, String)], aggregate: Bool) -> any RecorderHandler {
         StreamRecorderHandler(
             writer: self.makeWriter(label: label, dimensions: dimensions, aggregate: aggregate)
         )
     }
 
-    public func makeTimer(label: String, dimensions: [(String, String)]) -> TimerHandler {
+    public func makeTimer(label: String, dimensions: [(String, String)]) -> any TimerHandler {
         StreamTimerHandler(writer: self.makeWriter(label: label, dimensions: dimensions))
     }
 
-    public func destroyCounter(_ handler: CounterHandler) {}
-    public func destroyFloatingPointCounter(_ handler: FloatingPointCounterHandler) {}
-    public func destroyMeter(_ handler: MeterHandler) {}
-    public func destroyRecorder(_ handler: RecorderHandler) {}
-    public func destroyTimer(_ handler: TimerHandler) {}
+    public func destroyCounter(_ handler: any CounterHandler) {}
+    public func destroyFloatingPointCounter(_ handler: any FloatingPointCounterHandler) {}
+    public func destroyMeter(_ handler: any MeterHandler) {}
+    public func destroyRecorder(_ handler: any RecorderHandler) {}
+    public func destroyTimer(_ handler: any TimerHandler) {}
 
     private func makeWriter(
         label: String,
@@ -99,20 +122,7 @@ public struct StreamMetricsFactory: MetricsFactory, Sendable {
     }
 }
 
-// MARK: - Sink
-
-/// Serializes writes to a user-supplied `TextOutputStream`.
-///
-/// `TextOutputStream.write` is mutating, which is awkward for an existential stored in a shared
-/// `Sendable` value. Holding the stream in a class lets us mutate in place under a lock rather
-/// than working against copies.
-private final class Sink: @unchecked Sendable {
-    private let lock = Lock()
-    private var stream: any (TextOutputStream & Sendable)
-
-    init(stream: any (TextOutputStream & Sendable)) {
-        self.stream = stream
-    }
+extension Sink {
 
     func write(_ line: String) {
         self.lock.lock()
@@ -121,14 +131,7 @@ private final class Sink: @unchecked Sendable {
     }
 }
 
-// MARK: - LineWriter
-
-/// Builds and writes one formatted line per metric mutation.
-private struct LineWriter: Sendable {
-    let sink: Sink
-    let label: String
-    let dimensions: [(String, String)]
-    let aggregate: Bool?
+extension LineWriter {
 
     func write(_ message: String) {
         self.sink.write(self.format(message: message, key: nil, value: nil))
@@ -157,11 +160,7 @@ private struct LineWriter: Sendable {
     }
 }
 
-// MARK: - Handlers
-
-private final class StreamCounterHandler: CounterHandler, Sendable {
-    let writer: LineWriter
-    init(writer: LineWriter) { self.writer = writer }
+extension StreamCounterHandler {
 
     func increment(by amount: Int64) {
         self.writer.write("increment counter", key: "metric.amount", value: "\(amount)")
@@ -172,9 +171,7 @@ private final class StreamCounterHandler: CounterHandler, Sendable {
     }
 }
 
-private final class StreamFloatingPointCounterHandler: FloatingPointCounterHandler, Sendable {
-    let writer: LineWriter
-    init(writer: LineWriter) { self.writer = writer }
+extension StreamFloatingPointCounterHandler {
 
     func increment(by amount: Double) {
         self.writer.write(
@@ -189,9 +186,7 @@ private final class StreamFloatingPointCounterHandler: FloatingPointCounterHandl
     }
 }
 
-private final class StreamMeterHandler: MeterHandler, Sendable {
-    let writer: LineWriter
-    init(writer: LineWriter) { self.writer = writer }
+extension StreamMeterHandler {
 
     func set(_ value: Int64) {
         self.writer.write("set meter", key: "metric.value", value: "\(value)")
@@ -210,9 +205,7 @@ private final class StreamMeterHandler: MeterHandler, Sendable {
     }
 }
 
-private final class StreamRecorderHandler: RecorderHandler, Sendable {
-    let writer: LineWriter
-    init(writer: LineWriter) { self.writer = writer }
+extension StreamRecorderHandler {
 
     func record(_ value: Int64) {
         self.writer.write("record value", key: "metric.value", value: "\(value)")
@@ -223,20 +216,14 @@ private final class StreamRecorderHandler: RecorderHandler, Sendable {
     }
 }
 
-private final class StreamTimerHandler: TimerHandler, Sendable {
-    let writer: LineWriter
-    init(writer: LineWriter) { self.writer = writer }
+extension StreamTimerHandler {
 
     func recordNanoseconds(_ duration: Int64) {
         self.writer.write("record duration", key: "metric.nanoseconds", value: "\(duration)")
     }
 }
 
-// MARK: - Standard streams
-
-/// Writes to standard output via `print`, without appending an extra newline — the formatted
-/// line already carries one.
-private struct StandardOutputStream: TextOutputStream, Sendable {
+extension StandardOutputStream {
     func write(_ string: String) {
         print(string, terminator: "")
     }

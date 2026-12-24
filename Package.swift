@@ -1,59 +1,76 @@
-// swift-tools-version:6.2
+// swift-tools-version: 6.4
 
 import PackageDescription
 
 let package = Package(
-    name: "swift-metrics",
+    name: "apple-swift-metrics",
+    platforms: [
+        .macOS(.v27),
+        .iOS(.v27),
+        .tvOS(.v27),
+        .watchOS(.v27),
+        .visionOS(.v27),
+    ],
     products: [
         .library(name: "CoreMetrics", targets: ["CoreMetrics"]),
         .library(name: "Metrics", targets: ["Metrics"]),
         .library(name: "MetricsTestKit", targets: ["MetricsTestKit"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/rule-codes/lock", branch: "main"),
+        .package(url: "https://github.com/rule-codes/metric", branch: "main"),
+    ],
     targets: [
         .target(
             name: "CoreMetrics",
-            exclude: ["CMakeLists.txt"]
+            dependencies: [
+                .product(name: "Lock", package: "lock")
+            ]
         ),
         .target(
             name: "Metrics",
-            dependencies: ["CoreMetrics"],
-            exclude: ["CMakeLists.txt"]
+            dependencies: [
+                .target(name: "CoreMetrics")
+            ]
         ),
         .target(
             name: "MetricsTestKit",
             dependencies: [
-                "Metrics"
-            ],
-            exclude: ["CMakeLists.txt"]
+                .target(name: "CoreMetrics"),
+                .target(name: "Metrics"),
+                .product(name: "Metric", package: "metric"),
+            ]
         ),
         .testTarget(
             name: "MetricsTests",
             dependencies: [
-                "Metrics",
-                "MetricsTestKit",
+                .target(name: "CoreMetrics"),
+                .target(name: "Metrics"),
+                .target(name: "MetricsTestKit"),
             ]
         ),
-    ]
+        .testTarget(
+            name: "Metrics Fork Tests",
+            dependencies: [
+                .target(name: "CoreMetrics"),
+                .target(name: "MetricsTestKit"),
+            ],
+            path: "Fork Tests"
+        ),
+    ],
+    swiftLanguageModes: [.v6]
 )
 
-for target in package.targets {
-    var settings = target.swiftSettings ?? []
-    settings.append(.enableExperimentalFeature("StrictConcurrency=complete"))
-    target.swiftSettings = settings
+for target in package.targets where ![.system, .binary, .plugin, .macro, .test].contains(target.type) {
+    target.swiftSettings =
+        (target.swiftSettings ?? []) + [
+            .strictMemorySafety(),
+            .enableUpcomingFeature("ExistentialAny"),
+            .enableUpcomingFeature("InternalImportsByDefault"),
+            .enableUpcomingFeature("MemberImportVisibility"),
+            .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+            .enableUpcomingFeature("InferIsolatedConformances"),
+            .enableExperimentalFeature("Lifetimes"),
+            .treatAllWarnings(as: .error),
+        ]
 }
-
-// ---    STANDARD CROSS-REPO SETTINGS DO NOT EDIT   --- //
-for target in package.targets {
-    switch target.type {
-    case .regular, .test, .executable:
-        var settings = target.swiftSettings ?? []
-        // https://github.com/swiftlang/swift-evolution/blob/main/proposals/0444-member-import-visibility.md
-        settings.append(.enableUpcomingFeature("MemberImportVisibility"))
-        target.swiftSettings = settings
-    case .macro, .plugin, .system, .binary:
-        ()  // not applicable
-    @unknown default:
-        ()  // we don't know what to do here, do nothing
-    }
-}
-// --- END: STANDARD CROSS-REPO SETTINGS DO NOT EDIT --- //

@@ -1,4 +1,4 @@
-//===----------------------------------------------------------------------===//
+// ===----------------------------------------------------------------------===//
 //
 // This source file is part of the Swift Metrics API open source project
 //
@@ -10,8 +10,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-//===----------------------------------------------------------------------===//
-//===----------------------------------------------------------------------===//
+// ===----------------------------------------------------------------------===//
+// ===----------------------------------------------------------------------===//
 //
 // This source file is part of the Swift Cluster Membership open source project
 //
@@ -23,27 +23,20 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-//===----------------------------------------------------------------------===//
+// ===----------------------------------------------------------------------===//
 
-import CoreMetrics
-import Metrics
+// Changed by rule-forks from the original. The changes are in the history of this repository.
+
+public import CoreMetrics
+internal import Metric
+internal import Metrics
 
 #if canImport(FoundationEssentials)
-import FoundationEssentials
+    public import FoundationEssentials
 #else
-import Foundation
+    public import Foundation
 #endif
 
-/// A metrics factory which records all reported values in memory and lets you inspect them programmatically.
-///
-/// Use this in tests to assert that a piece of code reports the metrics you expect — the various
-/// `expect*` helpers retrieve a typed handler so you can check its recorded values.
-///
-/// To observe metric activity as it happens (in examples, demos, or local debugging), use
-/// ``StreamMetricsFactory`` instead, optionally combined with this type via `MultiplexMetricsHandler`.
-///
-/// Created handlers store all reported values until they are explicitly destroyed via the corresponding
-/// `destroy*` method, or cleared in bulk via ``reset()``.
 public final class TestMetrics: MetricsFactory {
     private let lock = Lock()
 
@@ -53,6 +46,16 @@ public final class TestMetrics: MetricsFactory {
     public struct FullKey: Sendable {
         let label: Label
         let dimensions: [(String, String)]
+        private let identity: Metric.Identity
+
+        init(label: Label, dimensions: [(String, String)]) {
+            self.label = label
+            self.dimensions = dimensions
+            self.identity = Metric.Identity(
+                name: label,
+                labels: dimensions.sorted { $0 < $1 }.map { Metric.Label(name: $0.0, value: $0.1) }
+            )
+        }
     }
 
     private var _counters = [FullKey: TestCounter]()
@@ -61,11 +64,8 @@ public final class TestMetrics: MetricsFactory {
     private var _timers = [FullKey: TestTimer]()
 
     public init() {
-        // nothing to do
     }
 
-    /// Reset method to destroy all created ``TestCounter``, ``TestMeter``, ``TestRecorder`` and ``TestTimer``.
-    /// Invoke this method in between test runs to verify that Counters are created as needed.
     public func reset() {
         self.lock.withLock {
             self._counters = [:]
@@ -75,8 +75,8 @@ public final class TestMetrics: MetricsFactory {
         }
     }
 
-    public func makeCounter(label: String, dimensions: [(String, String)]) -> CounterHandler {
-        self.lock.withLock { () -> CounterHandler in
+    public func makeCounter(label: String, dimensions: [(String, String)]) -> any CounterHandler {
+        self.lock.withLock { () -> any CounterHandler in
             if let existing = self._counters[.init(label: label, dimensions: dimensions)] {
                 return existing
             }
@@ -86,8 +86,8 @@ public final class TestMetrics: MetricsFactory {
         }
     }
 
-    public func makeMeter(label: String, dimensions: [(String, String)]) -> MeterHandler {
-        self.lock.withLock { () -> MeterHandler in
+    public func makeMeter(label: String, dimensions: [(String, String)]) -> any MeterHandler {
+        self.lock.withLock { () -> any MeterHandler in
             if let existing = self._meters[.init(label: label, dimensions: dimensions)] {
                 return existing
             }
@@ -97,8 +97,8 @@ public final class TestMetrics: MetricsFactory {
         }
     }
 
-    public func makeRecorder(label: String, dimensions: [(String, String)], aggregate: Bool) -> RecorderHandler {
-        self.lock.withLock { () -> RecorderHandler in
+    public func makeRecorder(label: String, dimensions: [(String, String)], aggregate: Bool) -> any RecorderHandler {
+        self.lock.withLock { () -> any RecorderHandler in
             if let existing = self._recorders[.init(label: label, dimensions: dimensions)] {
                 return existing
             }
@@ -108,8 +108,8 @@ public final class TestMetrics: MetricsFactory {
         }
     }
 
-    public func makeTimer(label: String, dimensions: [(String, String)]) -> TimerHandler {
-        self.lock.withLock { () -> TimerHandler in
+    public func makeTimer(label: String, dimensions: [(String, String)]) -> any TimerHandler {
+        self.lock.withLock { () -> any TimerHandler in
             if let existing = self._timers[.init(label: label, dimensions: dimensions)] {
                 return existing
             }
@@ -119,34 +119,34 @@ public final class TestMetrics: MetricsFactory {
         }
     }
 
-    public func destroyCounter(_ handler: CounterHandler) {
+    public func destroyCounter(_ handler: any CounterHandler) {
         if let testCounter = handler as? TestCounter {
-            self.lock.withLockVoid {
-                self._counters.removeValue(forKey: testCounter.key)
+            self.lock.withLock {
+                self._counters[testCounter.key] = nil
             }
         }
     }
 
-    public func destroyMeter(_ handler: MeterHandler) {
+    public func destroyMeter(_ handler: any MeterHandler) {
         if let testMeter = handler as? TestMeter {
-            self.lock.withLockVoid { () in
-                self._meters.removeValue(forKey: testMeter.key)
+            self.lock.withLock {
+                self._meters[testMeter.key] = nil
             }
         }
     }
 
-    public func destroyRecorder(_ handler: RecorderHandler) {
+    public func destroyRecorder(_ handler: any RecorderHandler) {
         if let testRecorder = handler as? TestRecorder {
-            self.lock.withLockVoid {
-                self._recorders.removeValue(forKey: testRecorder.key)
+            self.lock.withLock {
+                self._recorders[testRecorder.key] = nil
             }
         }
     }
 
-    public func destroyTimer(_ handler: TimerHandler) {
+    public func destroyTimer(_ handler: any TimerHandler) {
         if let testTimer = handler as? TestTimer {
-            self.lock.withLockVoid {
-                self._timers.removeValue(forKey: testTimer.key)
+            self.lock.withLock {
+                self._timers[testTimer.key] = nil
             }
         }
     }
@@ -154,30 +154,15 @@ public final class TestMetrics: MetricsFactory {
 
 extension TestMetrics.FullKey: Hashable {
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(self.label)
-        for (name, value) in Self.sortedDimensions(self.dimensions) {
-            hasher.combine(name)
-            hasher.combine(value)
-        }
+        hasher.combine(self.identity)
     }
 
     public static func == (lhs: TestMetrics.FullKey, rhs: TestMetrics.FullKey) -> Bool {
-        lhs.label == rhs.label
-            && Self.sortedDimensions(lhs.dimensions).elementsEqual(Self.sortedDimensions(rhs.dimensions)) {
-                $0.0 == $1.0 && $0.1 == $1.1
-            }
-    }
-
-    private static func sortedDimensions(_ dimensions: [(String, String)]) -> [(String, String)] {
-        dimensions.sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
+        lhs.identity == rhs.identity
     }
 }
 
-// MARK: - Assertions
-
 extension TestMetrics {
-    // MARK: - Counter
-
     public func expectCounter(_ metric: Counter) throws -> TestCounter {
         guard let counter = metric._handler as? TestCounter else {
             throw TestMetricsError.illegalMetricType(metric: metric._handler, expected: "\(TestCounter.self)")
@@ -195,7 +180,6 @@ extension TestMetrics {
         return testCounter
     }
 
-    /// All the counters which have been created and not destroyed
     public var counters: [TestCounter] {
         let counters = self.lock.withLock {
             self._counters
@@ -203,17 +187,10 @@ extension TestMetrics {
         return Array(counters.values)
     }
 
-    /// All counters with the given label, regardless of their dimensions.
-    ///
-    /// Useful when a metric is emitted with varying dimension sets and you only care about the label.
     public func counters(label: String) -> [TestCounter] {
         self.lock.withLock { self._counters }.values.filter { $0.label == label }
     }
 
-    /// All counters with the given label whose dimensions include every specified key-value pair.
-    ///
-    /// Counters that carry additional dimensions beyond those requested are still returned; pass an empty
-    /// array to retrieve all counters for a label regardless of dimensions.
     public func counters(label: String, dimensions: [(String, String)]) -> [TestCounter] {
         self.counters(label: label).filter { counter in
             dimensions.allSatisfy { req in
@@ -222,22 +199,13 @@ extension TestMetrics {
         }
     }
 
-    /// The sum of `totalValue` across all counters with the given label.
-    ///
-    /// Equivalent to `counters(label:).map(\.totalValue).reduce(0, +)`.
     public func counterTotal(label: String) -> Int64 {
         self.counters(label: label).map(\.totalValue).reduce(0, +)
     }
 
-    /// The sum of `totalValue` across all counters with the given label
-    /// whose dimensions include every specified key-value pair.
-    ///
-    /// Equivalent to `counters(label:dimensions:).map(\.totalValue).reduce(0, +)`.
     public func counterTotal(label: String, dimensions: [(String, String)]) -> Int64 {
         self.counters(label: label, dimensions: dimensions).map(\.totalValue).reduce(0, +)
     }
-
-    // MARK: - Gauge
 
     public func expectGauge(_ metric: Gauge) throws -> TestRecorder {
         try self.expectRecorder(metric)
@@ -246,8 +214,6 @@ extension TestMetrics {
     public func expectGauge(_ label: String, _ dimensions: [(String, String)] = []) throws -> TestRecorder {
         try self.expectRecorder(label, dimensions)
     }
-
-    // MARK: - Meter
 
     public func expectMeter(_ metric: Meter) throws -> TestMeter {
         guard let meter = metric._handler as? TestMeter else {
@@ -266,7 +232,6 @@ extension TestMetrics {
         return testMeter
     }
 
-    /// All the meters which have been created and not destroyed
     public var meters: [TestMeter] {
         let meters = self.lock.withLock {
             self._meters
@@ -274,14 +239,10 @@ extension TestMetrics {
         return Array(meters.values)
     }
 
-    /// All meters with the given label, regardless of their dimensions.
     public func meters(label: String) -> [TestMeter] {
         self.lock.withLock { self._meters }.values.filter { $0.label == label }
     }
 
-    /// All meters with the given label whose dimensions include every specified key-value pair.
-    ///
-    /// Meters that carry additional dimensions beyond those requested are still returned.
     public func meters(label: String, dimensions: [(String, String)]) -> [TestMeter] {
         self.meters(label: label).filter { meter in
             dimensions.allSatisfy { req in
@@ -289,8 +250,6 @@ extension TestMetrics {
             }
         }
     }
-
-    // MARK: - Recorder
 
     public func expectRecorder(_ metric: Recorder) throws -> TestRecorder {
         guard let recorder = metric._handler as? TestRecorder else {
@@ -309,7 +268,6 @@ extension TestMetrics {
         return testRecorder
     }
 
-    /// All the recorders which have been created and not destroyed
     public var recorders: [TestRecorder] {
         let recorders = self.lock.withLock {
             self._recorders
@@ -317,14 +275,10 @@ extension TestMetrics {
         return Array(recorders.values)
     }
 
-    /// All recorders with the given label, regardless of their dimensions.
     public func recorders(label: String) -> [TestRecorder] {
         self.lock.withLock { self._recorders }.values.filter { $0.label == label }
     }
 
-    /// All recorders with the given label whose dimensions include every specified key-value pair.
-    ///
-    /// Recorders that carry additional dimensions beyond those requested are still returned.
     public func recorders(label: String, dimensions: [(String, String)]) -> [TestRecorder] {
         self.recorders(label: label).filter { recorder in
             dimensions.allSatisfy { req in
@@ -332,8 +286,6 @@ extension TestMetrics {
             }
         }
     }
-
-    // MARK: - Timer
 
     public func expectTimer(_ metric: CoreMetrics.Timer) throws -> TestTimer {
         guard let timer = metric._handler as? TestTimer else {
@@ -352,7 +304,6 @@ extension TestMetrics {
         return testTimer
     }
 
-    /// All the timers which have been created and not destroyed
     public var timers: [TestTimer] {
         let timers = self.lock.withLock {
             self._timers
@@ -360,14 +311,10 @@ extension TestMetrics {
         return Array(timers.values)
     }
 
-    /// All timers with the given label, regardless of their dimensions.
     public func timers(label: String) -> [TestTimer] {
         self.lock.withLock { self._timers }.values.filter { $0.label == label }
     }
 
-    /// All timers with the given label whose dimensions include every specified key-value pair.
-    ///
-    /// Timers that carry additional dimensions beyond those requested are still returned.
     public func timers(label: String, dimensions: [(String, String)]) -> [TestTimer] {
         self.timers(label: label).filter { timer in
             dimensions.allSatisfy { req in
@@ -377,9 +324,6 @@ extension TestMetrics {
     }
 }
 
-// MARK: - Metric type implementations
-
-/// A type that represents a test metric key and value.
 public protocol TestMetric {
     associatedtype Value
 
@@ -389,7 +333,6 @@ public protocol TestMetric {
     var last: (Date, Value)? { get }
 }
 
-/// A test counter that you can inspect.
 public final class TestCounter: TestMetric, CounterHandler, Equatable {
     public let id: String
     public let label: String
@@ -445,7 +388,6 @@ public final class TestCounter: TestMetric, CounterHandler, Equatable {
     }
 }
 
-/// A test meter that you can inspect.
 public final class TestMeter: TestMetric, MeterHandler, Equatable {
     public let id: String
     public let label: String
@@ -470,26 +412,20 @@ public final class TestMeter: TestMetric, MeterHandler, Equatable {
 
     public func set(_ value: Double) {
         self.lock.withLock {
-            // this may lose precision but good enough as an example
             _values.append((Date(), Double(value)))
         }
     }
 
     public func increment(by amount: Double) {
-        // Drop illegal values
-        // - cannot increment by NaN
         guard !amount.isNaN else {
             return
         }
-        // - cannot increment by infinite quantities
         guard !amount.isInfinite else {
             return
         }
-        // - cannot increment by negative values
         guard amount.sign == .plus else {
             return
         }
-        // - cannot increment by zero
         guard !amount.isZero else {
             return
         }
@@ -502,20 +438,15 @@ public final class TestMeter: TestMetric, MeterHandler, Equatable {
     }
 
     public func decrement(by amount: Double) {
-        // Drop illegal values
-        // - cannot decrement by NaN
         guard !amount.isNaN else {
             return
         }
-        // - cannot decrement by infinite quantities
         guard !amount.isInfinite else {
             return
         }
-        // - cannot decrement by negative values
         guard amount.sign == .plus else {
             return
         }
-        // - cannot decrement by zero
         guard !amount.isZero else {
             return
         }
@@ -548,7 +479,6 @@ public final class TestMeter: TestMetric, MeterHandler, Equatable {
     }
 }
 
-/// A test recorder that you can inspect.
 public final class TestRecorder: TestMetric, RecorderHandler, Equatable {
     public let id: String
     public let label: String
@@ -575,7 +505,6 @@ public final class TestRecorder: TestMetric, RecorderHandler, Equatable {
 
     public func record(_ value: Double) {
         self.lock.withLock {
-            // this may lose precision but good enough as an example
             _values.append((Date(), Double(value)))
         }
     }
@@ -601,7 +530,6 @@ public final class TestRecorder: TestMetric, RecorderHandler, Equatable {
     }
 }
 
-/// A test timer that you can inspect.
 public final class TestTimer: TestMetric, TimerHandler, Equatable {
     public let id: String
     public let label: String
@@ -663,35 +591,19 @@ public final class TestTimer: TestMetric, TimerHandler, Equatable {
     }
 }
 
-// MARK: - Errors
-
-/// Metric testing errors
-public enum TestMetricsError: Error {
+public enum TestMetricsError: Swift.Error {
     case missingMetric(label: String, dimensions: [(String, String)])
-    case illegalMetricType(metric: Sendable, expected: String)
+    case illegalMetricType(metric: any Sendable, expected: String)
 }
 
-// MARK: - Sendable support
-
-// ideally we would not be using @unchecked here, but concurrency-safety checks do not recognize locks
 extension TestMetrics: @unchecked Sendable {}
 extension TestCounter: @unchecked Sendable {}
 extension TestMeter: @unchecked Sendable {}
 extension TestRecorder: @unchecked Sendable {}
 extension TestTimer: @unchecked Sendable {}
 
-// MARK: - CustomStringConvertible support
-
 extension TestMetrics: CustomStringConvertible {
-    /// A human-readable dump of every live instrument and the values recorded into it.
-    ///
-    /// Instruments are grouped by kind and, within each group, sorted by label and then by dimensions, so
-    /// the output is deterministic across runs. Use this while debugging a test to see what a piece of code
-    /// reported; it is intended for humans to read, not for machine parsing.
     public var description: String {
-        // Snapshot all instruments under a single factory-lock acquisition, so the dump is a consistent
-        // point-in-time view across kinds, then render outside the lock. Each instrument's own `description`
-        // takes that instrument's lock.
         let (counters, meters, recorders, timers) = self.lock.withLock {
             (
                 Array(self._counters.values),
@@ -718,8 +630,6 @@ extension TestMetrics: CustomStringConvertible {
         return lines.isEmpty ? "TestMetrics(empty)" : "TestMetrics:\n" + lines.joined(separator: "\n")
     }
 
-    /// Orders two instruments by label, then by their dimensions rendered as a `key=value` list, so that
-    /// instruments stored in an unordered dictionary print in a stable, deterministic order.
     private static func isOrderedBefore(_ lhs: some TestMetric, _ rhs: some TestMetric) -> Bool {
         let lhsKey = lhs.key
         let rhsKey = rhs.key
@@ -733,7 +643,6 @@ extension TestMetrics: CustomStringConvertible {
 }
 
 extension TestCounter: CustomStringConvertible {
-    /// Shows the label, dimensions, every recorded increment, and their running total.
     public var description: String {
         let values = self.values
         return "TestCounter(\(self.label), dimensions: \(self.dimensions), "
@@ -742,14 +651,12 @@ extension TestCounter: CustomStringConvertible {
 }
 
 extension TestMeter: CustomStringConvertible {
-    /// Shows the label, dimensions, and recorded values in observation order.
     public var description: String {
         "TestMeter(\(self.label), dimensions: \(self.dimensions), values: \(self.values))"
     }
 }
 
 extension TestRecorder: CustomStringConvertible {
-    /// Shows the label, dimensions, aggregate flag, and recorded values.
     public var description: String {
         "TestRecorder(\(self.label), dimensions: \(self.dimensions), "
             + "aggregate: \(self.aggregate), values: \(self.values))"
@@ -757,11 +664,6 @@ extension TestRecorder: CustomStringConvertible {
 }
 
 extension TestTimer: CustomStringConvertible {
-    /// Shows the label, dimensions, unit, and recorded durations.
-    ///
-    /// Durations are always rendered in nanoseconds — the unit they are stored in, as called out by the
-    /// `unit: nanoseconds` field — regardless of any preferred unit set via ``preferDisplayUnit(_:)``. Use
-    /// ``valueInPreferredUnit(atIndex:)`` to read a converted value.
     public var description: String {
         "TestTimer(\(self.label), dimensions: \(self.dimensions), unit: nanoseconds, values: \(self.values))"
     }
