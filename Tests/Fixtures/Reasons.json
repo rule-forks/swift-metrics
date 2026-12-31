@@ -1,0 +1,9 @@
+[
+  {
+    "place": "CoreMetrics MetricsSystem.bootstrap(_:)",
+    "digest": "274ddacbf3b7f944",
+    "claim": "uncounted",
+    "reason": "A process may bootstrap once and the call traps on the second, so the count, which repeats its call, cannot run it.",
+    "writer": 12024
+  }
+]
